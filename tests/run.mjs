@@ -48,11 +48,17 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
     const p = document.getElementById(id);
     if (!p) return null;
     const b = p.querySelector('.rf-flag-btn');
-    return { id, btn: b ? b.textContent : '', banner: !!p.querySelector('.rf-banner'), dim: p.classList.contains('rf-dim'), byMenu: !!(b && b.nextElementSibling && /Open control menu/.test(b.nextElementSibling.getAttribute('aria-label') || '')) };
+    const m = p.querySelector('button[aria-label^="Open control menu"]');
+    let aligned = false;
+    if (b && m) {
+      const br = b.getBoundingClientRect(), mr = m.getBoundingClientRect();
+      aligned = Math.abs((br.top + br.height / 2) - (mr.top + mr.height / 2)) <= 1.5 && br.right <= mr.left && mr.left - br.right <= 8;
+    }
+    return { id, btn: b ? (b.getAttribute('aria-pressed') === 'true' ? 'on' : 'off') : '', round: !!b && getComputedStyle(b).borderRadius === '50%' && !b.textContent.trim(),
+      banner: !!p.querySelector('.rf-banner'), dim: p.classList.contains('rf-dim'), aligned };
   }));
-
   let st = await state();
-  check('a 🚩 Flag button on every post, next to the ··· menu', st.slice(0, 4).every((x) => x.btn === '🚩 Flag' && x.byMenu && !x.banner), st);
+  check('a round flag icon on every post, centred beside the ··· menu', st.slice(0, 4).every((x) => x.btn === 'off' && x.round && x.aligned && !x.banner), st);
 
   await page.click('#p1 .rf-flag-btn');
   await wait(900);
@@ -64,8 +70,9 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   st = await state();
   check("same author's other post gets the banner and is dimmed", st[1].banner && st[1].dim, st[1]);
   check('company page sharing the same job site gets the banner', st[2].banner, st[2]);
-  check('unrelated post (Google Forms link) stays clean', !st[3].banner && st[3].btn === '🚩 Flag', st[3]);
-  check('flagged post button reads Unflag', st[0].btn === '🚩 Unflag', st[0]);
+  check('unrelated post (Google Forms link) stays clean', !st[3].banner && st[3].btn === 'off', st[3]);
+  check('flagged post shows the filled icon', st[0].btn === 'on', st[0]);
+  check('icon stays beside the ··· menu under a banner', st[1].aligned && st[2].aligned, [st[1], st[2]]);
 
   await page.evaluate(() => window.addMore());
   await wait(900);

@@ -126,10 +126,13 @@
 
   // ----------------------------------------------------------------- UI
   const CSS = `
-    .rf-flag-btn{all:unset;cursor:pointer;font:600 12px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#ae2e24;
-      border:1px solid rgba(174,46,36,.35);border-radius:99px;padding:4px 8px;margin:0 6px;opacity:.55;white-space:nowrap;background:#fff}
-    .rf-flag-btn:hover{opacity:1;background:#ffeceb}
-    .rf-flag-abs{position:absolute;top:10px;right:84px;z-index:5}
+    .rf-flag-btn{all:unset;box-sizing:border-box;position:absolute;z-index:5;width:28px;height:28px;border-radius:50%;
+      display:flex;align-items:center;justify-content:center;cursor:pointer;background:#fbe9e7;color:#c0392b;
+      opacity:.7;transition:opacity .15s,background .15s,transform .15s}
+    .rf-flag-btn:hover{opacity:1;transform:scale(1.08)}
+    .rf-flag-btn:focus-visible{outline:2px solid #0a66c2;outline-offset:2px}
+    .rf-flag-btn[aria-pressed="true"]{background:#ae2e24;color:#fff;opacity:1}
+    .rf-flag-btn svg{width:14px;height:14px;display:block}
     .rf-banner{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;background:#ae2e24;color:#fff;padding:8px 12px;
       border-radius:8px 8px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
     .rf-banner b{font-weight:700} .rf-banner span{opacity:.9;flex:1;min-width:140px}
@@ -137,6 +140,7 @@
     .rf-dim > :not(.rf-banner):not(.rf-flag-btn){opacity:.35;filter:grayscale(1)}
     .rf-dim:hover > :not(.rf-banner){opacity:1;filter:none}
   `;
+  const FLAG_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.5a.75.75 0 0 1 .75.75V3h7.9a.6.6 0 0 1 .5.93L10.9 6l1.25 2.07a.6.6 0 0 1-.5.93h-7.9v5.25a.75.75 0 0 1-1.5 0v-12A.75.75 0 0 1 3 1.5z"/></svg>';
   function injectCss() {
     if (document.getElementById('rf-css')) return;
     const st = document.createElement('style');
@@ -145,42 +149,55 @@
     document.documentElement.appendChild(st);
   }
 
+  const SIZE = 28;
+  /** Pin the button just left of the ··· menu, centred on it (top right of the post when there's no menu). */
   function placeButton(post, btn) {
-    const menu = post.querySelector('button[aria-label^="Open control menu for post by"]');
-    if (menu && menu.parentElement) {
-      menu.parentElement.insertBefore(btn, menu);
-      return;
-    }
+    if (btn.parentElement !== post) post.appendChild(btn);
     if (getComputedStyle(post).position === 'static') post.style.position = 'relative';
-    btn.classList.add('rf-flag-abs');
-    post.appendChild(btn);
+    const menu = post.querySelector('button[aria-label^="Open control menu for post by"]');
+    const pr = post.getBoundingClientRect();
+    const mr = menu && menu.getBoundingClientRect();
+    let top = 12, right = 52;
+    if (mr && mr.width) {
+      top = mr.top - pr.top + (mr.height - SIZE) / 2 - post.clientTop;
+      right = pr.right - mr.left + 4 - post.clientLeft;
+    }
+    const t = `${Math.round(top)}px`, r = `${Math.round(right)}px`;
+    if (btn.style.top !== t) btn.style.top = t;
+    if (btn.style.right !== r) btn.style.right = r;
   }
+  const sizeWatch = new ResizeObserver((entries) => {
+    for (const e of entries) { const b = e.target.querySelector(':scope > .rf-flag-btn'); if (b) placeButton(e.target, b); }
+  });
 
   function fmtDate(t) { return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
 
-  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 
   async function decorate(post) {
     if (!settings.enabled) return;
-    if (post.dataset.rfVer === String(version) && post.querySelector(':scope .rf-flag-btn')) return;
+    if (post.dataset.rfVer === String(version) && post.querySelector(':scope > .rf-flag-btn')) return;
     const author = authorOf(post);
     if (!author) return; // not rendered yet: try again on the next change
     post.dataset.rfVer = String(version);
     post.dataset.rfAuthor = author.key;
 
-    let btn = post.querySelector(':scope .rf-flag-btn');
+    let btn = post.querySelector(':scope > .rf-flag-btn');
     if (!btn) {
       btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'rf-flag-btn';
+      btn.innerHTML = FLAG_SVG;
       btn.setAttribute('data-red-flags-ui', '');
       btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggle(post); });
-      placeButton(post, btn);
+      post.appendChild(btn);
+      sizeWatch.observe(post);
     }
     const reason = await reasonFor(post, author);
-    const own = flags[author.key];
-    setText(btn, own ? '🚩 Unflag' : '🚩 Flag');
-    btn.title = own ? `Remove ${author.name} from your red-flag list` : `Red-flag ${author.name}: future posts from this ${author.type === 'company' ? 'page' : 'account'} and the links in this post get marked`;
+    const own = !!flags[author.key];
+    if (btn.getAttribute('aria-pressed') !== String(own)) btn.setAttribute('aria-pressed', String(own));
+    const label = own ? `Unflag ${author.name}` : `Red-flag ${author.name}`;
+    if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+    btn.title = own ? `Flagged. Click to remove ${author.name} from your red-flag list` : `Red-flag ${author.name}: their future posts and posts with the links in this one get marked`;
 
     let banner = post.querySelector(':scope > .rf-banner');
     if (reason) {
@@ -192,7 +209,7 @@
         post.insertBefore(banner, post.firstChild);
       }
       const sig = `${reason.key}|${reason.why}|${f.flaggedAt}`;
-      if (banner.dataset.sig === sig) { post.classList.toggle('rf-dim', !!settings.dim); return; }
+      if (banner.dataset.sig === sig) { post.classList.toggle('rf-dim', !!settings.dim); placeButton(post, btn); return; }
       banner.dataset.sig = sig;
       banner.textContent = '';
       const b = document.createElement('b');
@@ -211,6 +228,7 @@
       if (banner) banner.remove();
       post.classList.remove('rf-dim');
     }
+    placeButton(post, btn);
   }
 
   async function toggle(post) {

@@ -38,7 +38,7 @@
     const root = $('#list');
     root.textContent = '';
     if (!list.length) {
-      root.append(el('p', { class: 'help', text: q ? 'No match.' : 'Nothing reported yet. Use 🚩 Flag on a LinkedIn post.' }));
+      root.append(el('p', { class: 'help', text: q ? 'No match.' : 'Nothing reported yet. Click the flag icon on a LinkedIn post.' }));
       return;
     }
     for (const f of list) {
