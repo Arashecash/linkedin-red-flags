@@ -126,7 +126,7 @@
 
   // ----------------------------------------------------------------- UI
   const CSS = `
-    .rf-flag-btn{all:unset;box-sizing:border-box;position:absolute;z-index:5;width:28px;height:28px;border-radius:50%;
+    .rf-flag-btn{all:unset;box-sizing:border-box;position:absolute;width:28px;height:28px;border-radius:50%;
       display:flex;align-items:center;justify-content:center;cursor:pointer;background:#fbe9e7;color:#c0392b;
       opacity:.7;transition:opacity .15s,background .15s,transform .15s}
     .rf-flag-btn:hover{opacity:1;transform:scale(1.08)}

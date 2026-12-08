@@ -78,6 +78,20 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   check('flagged post shows the filled icon', st[0].btn === 'on', st[0]);
   check('icon stays beside the ··· menu under a banner', st[1].aligned && st[2].aligned, [st[1], st[2]]);
 
+  const underBar = await page.evaluate(async () => {
+    const b = document.querySelector('#p4 .rf-flag-btn');
+    const tabs = document.getElementById('tabs');
+    window.scrollTo(0, 0);
+    const r0 = b.getBoundingClientRect();
+    window.scrollBy(0, r0.top + r0.height / 2 - 30); // flag centre now behind the 60px bar
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const r = b.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    window.scrollTo(0, 0);
+    return { onTop: tabs.contains(hit), hit: hit && (hit.id || hit.className || hit.tagName) };
+  });
+  check('flag scrolls under a sticky tab bar, not over it', underBar.onTop, underBar);
+
   await page.evaluate(() => window.addMore());
   await wait(900);
   st = await state();

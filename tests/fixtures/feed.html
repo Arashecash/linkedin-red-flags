@@ -1,6 +1,8 @@
 <!doctype html><html><head><meta charset="utf-8"><title>Feed | LinkedIn</title>
 <style>body{font-family:sans-serif;max-width:560px;margin:20px auto}[role=listitem]{border:1px solid #ccc;border-radius:8px;margin:12px 0;padding:10px}.hd{display:flex;justify-content:space-between}</style></head><body>
 <!-- Mirrors LinkedIn's 2026 feed markup: obfuscated classes, componentkey="update-card…", "Open control menu for post by …" buttons. -->
+<!-- Company pages have a sticky tab bar that posts scroll under. -->
+<nav id="tabs" style="position:sticky;top:0;z-index:1;background:#fff;height:60px;border-bottom:1px solid #ccc">Home · About · Posts · Jobs</nav>
 <div id="feed">
   <div role="listitem" componentkey="update-card-p1" id="p1">
     <h2 hidden>Feed post</h2>
@@ -23,6 +25,7 @@
     <div>We are hiring a Senior Flutter engineer at our company. Apply on <a href="https://docs.google.com/forms/d/abc">Google Forms</a>.</div>
   </div>
 </div>
+<div style="height:2000px"></div>
 <script>
   // LinkedIn loads more posts as you scroll.
   window.addMore = () => {
