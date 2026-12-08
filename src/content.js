@@ -149,8 +149,12 @@
     document.documentElement.appendChild(st);
   }
 
-  const SIZE = 28;
-  /** Pin the button just left of the ··· menu, centred on it (top right of the post when there's no menu). */
+  const SIZE = 28, GAP = 6;
+  /**
+   * Pin the button left of the ··· menu, centred on it. If something else
+   * sits there (the "+ Follow" button on search results), move further left
+   * until the spot is free. Top right of the post when there's no menu.
+   */
   function placeButton(post, btn) {
     if (btn.parentElement !== post) post.appendChild(btn);
     if (getComputedStyle(post).position === 'static') post.style.position = 'relative';
@@ -159,8 +163,20 @@
     const mr = menu && menu.getBoundingClientRect();
     let top = 12, right = 52;
     if (mr && mr.width) {
-      top = mr.top - pr.top + (mr.height - SIZE) / 2 - post.clientTop;
-      right = pr.right - mr.left + 4 - post.clientLeft;
+      const y1 = mr.top + (mr.height - SIZE) / 2, y2 = y1 + SIZE;
+      let x2 = mr.left - 4;
+      const others = Array.from(post.querySelectorAll('button, a, [role="button"]'))
+        .filter((el) => el !== menu && !btn.contains(el) && !el.closest('[data-red-flags-ui]'))
+        .map((el) => el.getBoundingClientRect())
+        // Small controls on the right half only: never the wide author link.
+        .filter((r) => r.width && r.height && r.width < 220 && r.left > pr.left + pr.width / 2 && r.bottom > y1 && r.top < y2);
+      for (let i = 0; i < 6; i++) {
+        const hit = others.find((r) => r.left < x2 && r.right > x2 - SIZE);
+        if (!hit) break;
+        x2 = hit.left - GAP;
+      }
+      top = y1 - pr.top - post.clientTop;
+      right = pr.right - x2 - (post.offsetWidth - post.clientWidth - post.clientLeft);
     }
     const t = `${Math.round(top)}px`, r = `${Math.round(right)}px`;
     if (btn.style.top !== t) btn.style.top = t;
@@ -175,7 +191,8 @@
 
   async function decorate(post) {
     if (!settings.enabled) return;
-    if (post.dataset.rfVer === String(version) && post.querySelector(':scope > .rf-flag-btn')) return;
+    const existing = post.querySelector(':scope > .rf-flag-btn');
+    if (post.dataset.rfVer === String(version) && existing) { placeButton(post, existing); return; }
     const author = authorOf(post);
     if (!author) return; // not rendered yet: try again on the next change
     post.dataset.rfVer = String(version);

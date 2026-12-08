@@ -52,13 +52,17 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
     let aligned = false;
     if (b && m) {
       const br = b.getBoundingClientRect(), mr = m.getBoundingClientRect();
-      aligned = Math.abs((br.top + br.height / 2) - (mr.top + mr.height / 2)) <= 1.5 && br.right <= mr.left && mr.left - br.right <= 8;
+      const f = p.querySelector('.follow');
+      const fr = f && f.getBoundingClientRect();
+      const clear = !fr || br.right <= fr.left || br.left >= fr.right;
+      aligned = Math.abs((br.top + br.height / 2) - (mr.top + mr.height / 2)) <= 1.5 && br.right <= mr.left && clear &&
+        (fr ? fr.left - br.right <= 8 : mr.left - br.right <= 8);
     }
     return { id, btn: b ? (b.getAttribute('aria-pressed') === 'true' ? 'on' : 'off') : '', round: !!b && getComputedStyle(b).borderRadius === '50%' && !b.textContent.trim(),
       banner: !!p.querySelector('.rf-banner'), dim: p.classList.contains('rf-dim'), aligned };
   }));
   let st = await state();
-  check('a round flag icon on every post, centred beside the ··· menu', st.slice(0, 4).every((x) => x.btn === 'off' && x.round && x.aligned && !x.banner), st);
+  check('a round flag icon on every post, centred with the ··· menu, never on top of Follow', st.slice(0, 4).every((x) => x.btn === 'off' && x.round && x.aligned && !x.banner), st);
 
   await page.click('#p1 .rf-flag-btn');
   await wait(900);
