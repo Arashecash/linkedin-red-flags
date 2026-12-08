@@ -10,6 +10,13 @@
   'use strict';
   if (!/(^|\.)linkedin\.com$/.test(location.hostname) || window.top !== window || root.__redFlags) return;
   const DEFAULTS = { enabled: true, dim: true };
+  // Each copy of this script tags what it adds. When the extension is
+  // reloaded or updated, the old copy keeps running in open tabs but can't
+  // reach chrome.* any more ("Extension context invalidated"); it then
+  // removes its own buttons and the new copy takes over.
+  const INST = Math.random().toString(36).slice(2, 10);
+  const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
+  let dead = false;
 
   const POST_SEL = [
     '[componentkey^="update-card"]',           // feed, 2026 layout
@@ -192,10 +199,11 @@
   async function decorate(post) {
     if (!settings.enabled) return;
     const existing = post.querySelector(':scope > .rf-flag-btn');
-    if (post.dataset.rfVer === String(version) && existing) { placeButton(post, existing); return; }
+    if (post.dataset.rfVer === String(version) && post.dataset.rfInst === INST && existing) { placeButton(post, existing); return; }
     const author = authorOf(post);
     if (!author) return; // not rendered yet: try again on the next change
     post.dataset.rfVer = String(version);
+    post.dataset.rfInst = INST;
     post.dataset.rfAuthor = author.key;
 
     let btn = post.querySelector(':scope > .rf-flag-btn');
@@ -204,8 +212,8 @@
       btn.type = 'button';
       btn.className = 'rf-flag-btn';
       btn.innerHTML = FLAG_SVG;
-      btn.setAttribute('data-red-flags-ui', '');
-      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggle(post); });
+      btn.setAttribute('data-red-flags-ui', INST);
+      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); safely(() => toggle(post)); });
       post.appendChild(btn);
       sizeWatch.observe(post);
     }
@@ -222,7 +230,7 @@
       if (!banner) {
         banner = document.createElement('div');
         banner.className = 'rf-banner';
-        banner.setAttribute('data-red-flags-ui', '');
+        banner.setAttribute('data-red-flags-ui', INST);
         post.insertBefore(banner, post.firstChild);
       }
       const sig = `${reason.key}|${reason.why}|${f.flaggedAt}`;
@@ -237,7 +245,7 @@
       if (reason.key === author.key) {
         const un = document.createElement('button');
         un.textContent = 'Remove flag';
-        un.onclick = (e) => { e.preventDefault(); e.stopPropagation(); unflag(reason.key); };
+        un.onclick = (e) => { e.preventDefault(); e.stopPropagation(); safely(() => unflag(reason.key)); };
         banner.append(un);
       }
       post.classList.toggle('rf-dim', !!settings.dim);
@@ -275,6 +283,44 @@
     await chrome.storage.local.set({ flags: cur });
   }
 
+  // ------------------------------------------------- reload / update
+  /** Remove UI added by copies of this script other than `keep` (or by all copies). */
+  function removeUi(which) {
+    const mine = (el) => el.getAttribute('data-red-flags-ui') === INST;
+    document.querySelectorAll('[data-red-flags-ui]').forEach((el) => { if (which === 'all' || (which === 'mine') === mine(el)) el.remove(); });
+    document.querySelectorAll('[data-rf-inst]').forEach((p) => {
+      if (which === 'all' || (which === 'mine') === (p.dataset.rfInst === INST)) {
+        p.classList.remove('rf-dim');
+        delete p.dataset.rfVer; delete p.dataset.rfInst; delete p.dataset.rfAuthor;
+      }
+    });
+  }
+  function teardown() {
+    if (dead) return;
+    dead = true;
+    if (observer) observer.disconnect();
+    sizeWatch.disconnect();
+    clearTimeout(timer);
+    removeUi('mine');
+  }
+  function notice(text) {
+    const n = document.createElement('div');
+    n.setAttribute('data-red-flags-ui', 'notice');
+    n.textContent = text;
+    n.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#1f2937;color:#fff;' +
+      'font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;padding:10px 16px;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25)';
+    document.body.appendChild(n);
+    setTimeout(() => n.remove(), 6000);
+  }
+  /** Run a click handler; if the extension was reloaded meanwhile, explain instead of throwing. */
+  async function safely(fn) {
+    if (!alive()) { teardown(); notice('LinkedIn Red Flags was updated. Refresh this page to use it.'); return; }
+    try { await fn(); } catch (e) {
+      if (!alive() || /context invalidated/i.test(String(e && e.message))) { teardown(); notice('LinkedIn Red Flags was updated. Refresh this page to use it.'); }
+      else throw e;
+    }
+  }
+
   // ---------------------------------------------------------- scanning
   let timer = null;
   function scanSoon() {
@@ -282,6 +328,8 @@
     timer = setTimeout(scan, 300);
   }
   function scan() {
+    if (dead) return;
+    if (!alive()) return teardown();
     if (!settings.enabled) {
       document.querySelectorAll('.rf-flag-btn, .rf-banner').forEach((e) => e.remove());
       document.querySelectorAll('.rf-dim').forEach((e) => e.classList.remove('rf-dim'));
@@ -293,20 +341,24 @@
   }
 
   chrome.storage.onChanged.addListener(async (ch) => {
-    if (!ch.flags && !ch.settings) return;
-    await load();
+    if (dead || (!ch.flags && !ch.settings)) return;
+    try { await load(); } catch (e) { return teardown(); }
     scan();
   });
 
+  let observer = null;
+  removeUi('others'); // left behind by an older copy of the extension
   load().then(() => {
     scan();
-    new MutationObserver((muts) => {
+    observer = new MutationObserver((muts) => {
+      if (!alive()) return teardown();
       // Ignore changes we made ourselves (buttons, banners).
       const theirs = muts.some((m) => !(m.target.closest && m.target.closest('[data-red-flags-ui]')) &&
         Array.from(m.addedNodes).some((n) => !(n.nodeType === 1 && n.hasAttribute('data-red-flags-ui'))));
       if (theirs) scanSoon();
-    }).observe(document.body, { childList: true, subtree: true });
-  });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }).catch(teardown);
 
   root.__redFlags = { authorOf, outsideLinks, scan, normUrl };
 })(globalThis);

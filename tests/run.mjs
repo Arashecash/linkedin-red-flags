@@ -162,6 +162,39 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   await page.close();
 }
 
+// ------------------------------------------- extension reload/update
+{
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (/invalidated/i.test(m.text())) errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    if (req.url() === FEED_URL) return req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: FEED });
+    if (/linkedin\.com|lnkd\.in/.test(req.url())) return req.respond({ status: 404, body: '' });
+    return req.continue();
+  });
+  await page.goto(FEED_URL, { waitUntil: 'load' });
+  await wait(800);
+  const before = await page.$$eval('.rf-flag-btn', (b) => b.map((x) => x.getAttribute('data-red-flags-ui')));
+  // Loading the same unpacked folder again is what "reload" does in chrome://extensions.
+  const gone = new Promise((r) => browser.once('targetdestroyed', r));
+  await browser.installExtension(extPath);
+  await Promise.race([gone, wait(3000)]);
+  const sw2Target = await browser.waitForTarget((t) => t !== swTarget && t.type() === 'service_worker' && t.url().endsWith('src/background.js'), { timeout: 10000 });
+  const sw2 = await sw2Target.worker();
+  await wait(1500);
+  const after = await page.$$eval('.rf-flag-btn', (b) => b.map((x) => x.getAttribute('data-red-flags-ui')));
+  const fresh = after.length === before.length && after.every((x) => x && !before.includes(x)) && new Set(after).size === 1;
+  check('after an update, open tabs get fresh icons without a refresh (no duplicates)', fresh, { before, after });
+  await page.click('#p4 .rf-flag-btn');
+  await wait(900);
+  const f2 = await sw2.evaluate(async () => Object.keys((await chrome.storage.local.get('flags')).flags || {}));
+  check('flagging works right after the update', f2.includes('in:real-dev'), f2);
+  check('no "Extension context invalidated" errors', errors.length === 0, errors);
+  await page.close();
+}
+
 await browser.close();
 console.log(`\n${failures ? `${failures} of ${checks} checks failed` : `All ${checks} checks passed`}`);
 process.exit(failures ? 1 : 0);

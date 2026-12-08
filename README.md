@@ -29,7 +29,7 @@ After pulling an update, click the reload icon on the extension card, then refre
 
 ## Privacy
 
-The list lives in `chrome.storage.local` in your browser. Nothing is sent anywhere. The only network request the extension makes is opening an `lnkd.in` short link when you flag a post that contains one, to learn where it points. Permissions: `storage`, plus access to `lnkd.in` for that one request. The content script runs only on `linkedin.com`.
+The list lives in `chrome.storage.local` in your browser. Nothing is sent anywhere. The only network request the extension makes is opening an `lnkd.in` short link when you flag a post that contains one, to learn where it points. Permissions: `storage`; `linkedin.com` (to show the icons, and to restart them in open tabs after an update so you don't have to refresh); `lnkd.in` for that one request. It runs only on `linkedin.com`.
 
 ## Develop
 
