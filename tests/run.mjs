@@ -1,0 +1,142 @@
+// End-to-end test: loads the unpacked extension in Chrome for Testing and
+// serves tests/fixtures/feed.html as https://www.linkedin.com/feed/ through
+// request interception, so the real content script runs on it.
+//
+//   npm i
+//   CHROME=/path/to/chrome-for-testing node tests/run.mjs
+//
+// Branded Google Chrome ignores --load-extension since v137, so use Chrome
+// for Testing or Chromium.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const extPath = path.resolve(here, '..');
+const FEED = fs.readFileSync(path.join(here, 'fixtures/feed.html'), 'utf8');
+const FEED_URL = 'https://www.linkedin.com/feed/';
+
+let checks = 0, failures = 0;
+const check = (name, ok, got) => { checks++; if (!ok) failures++; console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : '  got ' + JSON.stringify(got)}`); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME || '/usr/bin/google-chrome',
+  headless: true,
+  pipe: true,
+  enableExtensions: [extPath],
+  args: ['--no-sandbox'],
+});
+const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('src/background.js'));
+const sw = await swTarget.worker();
+const extId = new URL(swTarget.url()).host;
+const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('flags')).flags || {});
+
+// ------------------------------------------------------------ feed page
+{
+  const page = await browser.newPage();
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    if (req.url() === FEED_URL) return req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: FEED });
+    if (/linkedin\.com|lnkd\.in/.test(req.url())) return req.respond({ status: 404, body: '' });
+    return req.continue();
+  });
+  await page.goto(FEED_URL, { waitUntil: 'load' });
+  await wait(800);
+  const state = () => page.evaluate(() => ['p1', 'p2', 'p3', 'p4', 'p5'].map((id) => {
+    const p = document.getElementById(id);
+    if (!p) return null;
+    const b = p.querySelector('.rf-flag-btn');
+    return { id, btn: b ? b.textContent : '', banner: !!p.querySelector('.rf-banner'), dim: p.classList.contains('rf-dim'), byMenu: !!(b && b.nextElementSibling && /Open control menu/.test(b.nextElementSibling.getAttribute('aria-label') || '')) };
+  }));
+
+  let st = await state();
+  check('a 🚩 Flag button on every post, next to the ··· menu', st.slice(0, 4).every((x) => x.btn === '🚩 Flag' && x.byMenu && !x.banner), st);
+
+  await page.click('#p1 .rf-flag-btn');
+  await wait(900);
+  const flags = await getFlags();
+  const f = flags['in:hr-deepa-123'];
+  check('flags the author, not the person who commented', f && !flags['in:somayeh-abdolvand'] && f.name === 'HR Deepa mashru' && f.type === 'person', flags);
+  check('saves the links in the post', f && f.links.some((u) => u.includes('tonix-careers.example.com/apply/123')) && f.links.some((u) => u.includes('lnkd.in/diwKrvzF')), f && f.links);
+
+  st = await state();
+  check("same author's other post gets the banner and is dimmed", st[1].banner && st[1].dim, st[1]);
+  check('company page sharing the same job site gets the banner', st[2].banner, st[2]);
+  check('unrelated post (Google Forms link) stays clean', !st[3].banner && st[3].btn === '🚩 Flag', st[3]);
+  check('flagged post button reads Unflag', st[0].btn === '🚩 Unflag', st[0]);
+
+  await page.evaluate(() => window.addMore());
+  await wait(900);
+  st = await state();
+  check('posts loaded while scrolling are marked too', st[4] && st[4].banner, st[4]);
+
+  await sw.evaluate(async () => chrome.storage.local.set({ settings: { enabled: true, dim: false } }));
+  await wait(600);
+  st = await state();
+  check('turning dimming off keeps the banner, drops the grey-out', st[1].banner && !st[1].dim, st[1]);
+
+  await sw.evaluate(async () => chrome.storage.local.set({ settings: { enabled: false, dim: true } }));
+  await wait(600);
+  st = await state();
+  check('turning it off removes buttons and banners', st.every((x) => x && !x.btn && !x.banner), st);
+  await sw.evaluate(async () => chrome.storage.local.set({ settings: { enabled: true, dim: true } }));
+  await wait(900);
+
+  await page.evaluate(() => document.querySelector('#p2 .rf-banner button').click());
+  await wait(900);
+  st = await state();
+  check('"Remove flag" clears every banner', st.every((x) => x && !x.banner), st);
+  await page.close();
+}
+
+// ---------------------------------------------------------- options page
+{
+  await sw.evaluate(async () => {
+    const mk = (key, type, name, t) => ({ key, type, id: key.split(':')[1], name, url: 'https://www.linkedin.com/' + (type === 'company' ? 'company/' : 'in/') + key.split(':')[1] + '/', flaggedAt: t, links: ['https://fake-jobs.example.com/a'], snippet: 'Hiring $20/hour' });
+    await chrome.storage.local.set({ flags: { 'in:a': mk('in:a', 'person', 'Fake Recruiter', 2), 'company:b': mk('company:b', 'company', 'Fake Corp', 1) } });
+  });
+  const page = await browser.newPage();
+  page.on('dialog', (d) => d.accept());
+  await page.goto(`chrome-extension://${extId}/options/options.html`, { waitUntil: 'load' });
+  await wait(500);
+  const rows = () => page.$$eval('#list .flag', (els) => els.map((e) => e.querySelector('.who').textContent));
+  let r = await rows();
+  check('list shows both entries, newest first', r.length === 2 && r[0].includes('Fake Recruiter') && r[1].includes('🏢'), r);
+  await page.type('#filter', 'corp');
+  await wait(200);
+  r = await rows();
+  check('search narrows the list', r.length === 1 && r[0].includes('Fake Corp'), r);
+  await page.$eval('#filter', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
+  await wait(200);
+  await page.click('#list .flag .remove');
+  await wait(400);
+  let left = Object.keys(await getFlags());
+  check('Remove deletes just that entry', left.length === 1 && left[0] === 'company:b', left);
+
+  const tmp = path.join(here, '.import-test.json');
+  fs.writeFileSync(tmp, JSON.stringify({ flags: { 'in:x': { type: 'person', id: 'x', name: 'Imported Person', url: 'https://www.linkedin.com/in/x/', flaggedAt: 3, links: [] }, 'bad:y': {} } }));
+  const input = await page.$('#import');
+  await input.uploadFile(tmp);
+  await wait(600);
+  fs.unlinkSync(tmp);
+  left = Object.keys(await getFlags()).sort();
+  check('Import merges a backup file and skips junk', left.join() === 'company:b,in:x', left);
+
+  await page.click('#clear');
+  await wait(400);
+  left = Object.keys(await getFlags());
+  r = await rows();
+  check('Clear all empties the list', left.length === 0 && r.length === 0, { left, r });
+
+  await page.click('[data-setting="dim"]');
+  await wait(300);
+  const s = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
+  check('options toggles save settings', s && s.dim === false && s.enabled === true, s);
+  await page.close();
+}
+
+await browser.close();
+console.log(`\n${failures ? `${failures} of ${checks} checks failed` : `All ${checks} checks passed`}`);
+process.exit(failures ? 1 : 0);

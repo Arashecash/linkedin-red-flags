@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "LinkedIn Red Flags",
+  "version": "1.0.0",
+  "description": "Flag fake job posts on LinkedIn once. Later posts from the same person, company page or job site get a red banner.",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "LinkedIn Red Flags: reported list", "default_icon": { "16": "icons/16.png", "48": "icons/48.png" } },
+  "background": { "service_worker": "src/background.js" },
+  "options_ui": { "page": "options/options.html", "open_in_tab": true },
+  "permissions": ["storage"],
+  "host_permissions": ["https://lnkd.in/*"],
+  "content_scripts": [{ "matches": ["https://*.linkedin.com/*"], "js": ["src/content.js"], "run_at": "document_idle" }]
+}

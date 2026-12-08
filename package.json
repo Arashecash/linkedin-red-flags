@@ -1,0 +1,15 @@
+{
+  "name": "linkedin-red-flags",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome extension: flag fake LinkedIn job posts once, see a red banner on the next ones",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node tests/run.mjs",
+    "zip": "rm -f linkedin-red-flags.zip && zip -r linkedin-red-flags.zip manifest.json src options icons README.md LICENSE"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
+}

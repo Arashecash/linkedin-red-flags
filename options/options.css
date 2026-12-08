@@ -1,0 +1,16 @@
+:root { --line: #e5e7eb; --muted: #6b7280; --red: #ae2e24; }
+body { font: 14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; color: #111827; }
+header { display: flex; gap: 12px; align-items: center; }
+h1 { font-size: 22px; margin: 0; }
+.help { color: var(--muted); font-size: 13px; }
+section { border-top: 1px solid var(--line); padding: 12px 0; }
+.check { display: block; margin: 6px 0; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+input[type=search] { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; width: 240px; font: inherit; }
+button, .button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.danger { color: #dc2626; border-color: #fecaca; }
+.flag { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+.flag .who { font-weight: 600; } .flag .who a { color: inherit; }
+.flag .meta, .flag .snip { color: var(--muted); font-size: 12px; grid-column: 1; }
+.flag .remove { grid-row: 1 / span 3; grid-column: 2; align-self: center; border: 0; background: none; color: #dc2626; }

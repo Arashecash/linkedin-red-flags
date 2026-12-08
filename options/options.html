@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>LinkedIn Red Flags</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header><img src="../icons/48.png" alt="" width="32" height="32"><h1>LinkedIn Red Flags</h1></header>
+  <p class="help">Every LinkedIn post gets a <b>🚩 Flag</b> button next to its ··· menu. Flagging saves the post's author (a person or a company page) and the job links in that post. Later posts from that author, or job posts linking to the same job site, show a red banner. The list stays in this browser.</p>
+
+  <section>
+    <label class="check"><input type="checkbox" data-setting="enabled"> Show 🚩 buttons and banners on LinkedIn</label>
+    <label class="check"><input type="checkbox" data-setting="dim"> Grey out flagged posts (hover to read)</label>
+  </section>
+
+  <section>
+    <div class="bar">
+      <input id="filter" type="search" placeholder="Search reported…">
+      <span id="count" class="help"></span>
+      <span class="grow"></span>
+      <button id="export" class="secondary">Export</button>
+      <label class="secondary button">Import<input id="import" type="file" accept="application/json" hidden></label>
+      <button id="clear" class="danger">Clear all</button>
+    </div>
+    <p id="status" class="help"></p>
+    <div id="list"></div>
+  </section>
+
+  <script src="options.js"></script>
+</body>
+</html>

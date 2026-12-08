@@ -1,0 +1,277 @@
+/*
+ * LinkedIn red flags: a 🚩 button on every feed post. Flagging saves the
+ * post's author (person or company page) and the outside links it shares
+ * (job boards, forms, lnkd.in short links resolved to their target). Any
+ * later post from that author, or sharing one of those links, gets a red
+ * banner and is dimmed. The list lives in chrome.storage.local and can be
+ * edited on the options page.
+ */
+(function (root) {
+  'use strict';
+  if (!/(^|\.)linkedin\.com$/.test(location.hostname) || window.top !== window || root.__redFlags) return;
+  const DEFAULTS = { enabled: true, dim: true };
+
+  const POST_SEL = [
+    '[componentkey^="update-card"]',           // feed, 2026 layout
+    '[data-urn^="urn:li:activity"]',            // older layout
+    '[data-id^="urn:li:activity"]',
+    'div.feed-shared-update-v2',
+  ].join(',');
+  const SOCIAL_RE = /\b(likes? this|liked|loves? this|commented|reposted|celebrates?|supports?|finds? this|follows|is interested|replied|insightful|funny|curious)\b|\b(beğendi|yorum yaptı|paylaştı)\b/i;
+  // Hosts shared by everybody: match these by full URL only, never by host.
+  const GENERIC_HOSTS = /(^|\.)(forms\.gle|docs\.google\.com|drive\.google\.com|bit\.ly|tinyurl\.com|t\.co|lnkd\.in|wa\.me|whatsapp\.com|t\.me|telegram\.me|calendly\.com|linktr\.ee|forms\.office\.com|typeform\.com|jotform\.com|google\.com|youtube\.com|youtu\.be|github\.com|medium\.com|notion\.site|instagram\.com|facebook\.com|x\.com|twitter\.com)$/i;
+
+  let flags = {};          // key -> entry (see toggle())
+  let version = 0;         // bumped on every reload of flags/settings
+  let settings = {};
+  let linkIndex = new Map(); // normalized url or host -> key of the entry that reported it
+  const resolved = new Map(); // lnkd.in url -> target url (or null)
+
+  // ------------------------------------------------------------ helpers
+  function normUrl(u) {
+    try {
+      const x = new URL(u, location.href);
+      for (const k of Array.from(x.searchParams.keys())) if (/^utm_|^trk|^ref|^source$|^lipi|^rcm$/i.test(k)) x.searchParams.delete(k);
+      x.hash = '';
+      return (x.hostname.replace(/^www\./, '') + x.pathname.replace(/\/+$/, '') + (x.search || '')).toLowerCase();
+    } catch (e) { return ''; }
+  }
+  const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (e) { return ''; } };
+
+  function actorKey(href) {
+    let m = href.match(/linkedin\.com\/(in|company|school|showcase)\/([^/?#]+)/i) || href.match(/^\/(in|company|school|showcase)\/([^/?#]+)/i);
+    if (!m) return null;
+    const type = m[1].toLowerCase() === 'in' ? 'in' : 'company';
+    return { key: `${type}:${decodeURIComponent(m[2]).toLowerCase()}`, type, id: decodeURIComponent(m[2]), url: `https://www.linkedin.com/${m[1].toLowerCase()}/${m[2]}/` };
+  }
+
+  /** The post's author, skipping "X likes this / commented" headers. */
+  function authorOf(post) {
+    const menu = post.querySelector('button[aria-label^="Open control menu for post by"]');
+    const menuName = menu ? menu.getAttribute('aria-label').replace(/^Open control menu for post by\s*/i, '').trim().toLowerCase() : '';
+    let fallback = null;
+    for (const a of post.querySelectorAll('a[href*="/in/"], a[href*="/company/"], a[href*="/school/"], a[href*="/showcase/"]')) {
+      const k = actorKey(a.getAttribute('href') || '');
+      if (!k) continue;
+      const ctx = ((a.parentElement || a).innerText || '').replace(/\s+/g, ' ').trim();
+      if (SOCIAL_RE.test(ctx) && !/•/.test(ctx)) continue; // "somayeh commented" header
+      const label = ((a.innerText || '') + ' ' + (a.getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
+      const name = label.split('•')[0].replace(/View |’s profile|'s profile|\b(Verified|Profile|1st|2nd|3rd\+?|Premium)\b/g, '').replace(/\s+/g, ' ').trim();
+      if (menuName && label.toLowerCase().includes(menuName)) return Object.assign(k, { name: name || menuName });
+      if (!fallback) fallback = Object.assign(k, { name: name || k.id });
+      else if (!fallback.name && name && fallback.key === k.key) fallback.name = name;
+      if (!menuName) break;
+    }
+    if (fallback && menuName && fallback.name === fallback.id) fallback.name = menu.getAttribute('aria-label').replace(/^Open control menu for post by\s*/i, '').trim();
+    return fallback;
+  }
+
+  function outsideLinks(post) {
+    const out = new Set();
+    for (const a of post.querySelectorAll('a[href]')) {
+      const h = a.href;
+      if (!/^https?:/.test(h)) continue;
+      const host = hostOf(h);
+      if (!host || (/(^|\.)linkedin\.com$/.test(host) && !/\/jobs\/view\//.test(h))) continue;
+      out.add(h.split('#')[0]);
+    }
+    return Array.from(out).slice(0, 20);
+  }
+
+  async function resolveShort(url) {
+    if (!/lnkd\.in\//.test(url)) return url;
+    if (resolved.has(url)) return resolved.get(url);
+    resolved.set(url, null);
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'resolve-link', url });
+      resolved.set(url, (r && r.url) || null);
+    } catch (e) { /* keep null */ }
+    return resolved.get(url);
+  }
+
+  function rebuildIndex() {
+    linkIndex = new Map();
+    for (const [key, f] of Object.entries(flags)) {
+      for (const u of f.links || []) {
+        const n = normUrl(u);
+        if (n) linkIndex.set('u:' + n, key);
+        const h = hostOf(u);
+        if (h && !GENERIC_HOSTS.test(h) && !/(^|\.)linkedin\.com$/.test(h)) linkIndex.set('h:' + h, key);
+      }
+    }
+  }
+
+  async function load() {
+    const s = await chrome.storage.local.get(['flags', 'settings']);
+    flags = s.flags || {};
+    settings = Object.assign({}, DEFAULTS, s.settings || {});
+    rebuildIndex();
+    version++;
+  }
+
+  /** Why this post is flagged, or null. */
+  async function reasonFor(post, author) {
+    if (author && flags[author.key]) return { key: author.key, why: `${flags[author.key].type === 'company' ? 'Page' : 'Account'} you reported` };
+    if (!linkIndex.size) return null;
+    if (!/hiring|apply|job|position|vacanc|recruit|opening|role|salary|remote|developer|engineer|\$\s?\d/i.test(post.innerText || '')) return null;
+    for (const raw of outsideLinks(post)) {
+      const target = /lnkd\.in\//.test(raw) ? await resolveShort(raw) : raw;
+      for (const u of [raw, target].filter(Boolean)) {
+        const k = linkIndex.get('u:' + normUrl(u)) || linkIndex.get('h:' + hostOf(u));
+        if (k && flags[k]) return { key: k, why: `Shares a link from a post you reported (${hostOf(u)})` };
+      }
+    }
+    return null;
+  }
+
+  // ----------------------------------------------------------------- UI
+  const CSS = `
+    .rf-flag-btn{all:unset;cursor:pointer;font:600 12px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#ae2e24;
+      border:1px solid rgba(174,46,36,.35);border-radius:99px;padding:4px 8px;margin:0 6px;opacity:.55;white-space:nowrap;background:#fff}
+    .rf-flag-btn:hover{opacity:1;background:#ffeceb}
+    .rf-flag-abs{position:absolute;top:10px;right:84px;z-index:5}
+    .rf-banner{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;background:#ae2e24;color:#fff;padding:8px 12px;
+      border-radius:8px 8px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .rf-banner b{font-weight:700} .rf-banner span{opacity:.9;flex:1;min-width:140px}
+    .rf-banner button{all:unset;cursor:pointer;font-weight:600;text-decoration:underline;font-size:12px}
+    .rf-dim > :not(.rf-banner):not(.rf-flag-btn){opacity:.35;filter:grayscale(1)}
+    .rf-dim:hover > :not(.rf-banner){opacity:1;filter:none}
+  `;
+  function injectCss() {
+    if (document.getElementById('rf-css')) return;
+    const st = document.createElement('style');
+    st.id = 'rf-css';
+    st.textContent = CSS;
+    document.documentElement.appendChild(st);
+  }
+
+  function placeButton(post, btn) {
+    const menu = post.querySelector('button[aria-label^="Open control menu for post by"]');
+    if (menu && menu.parentElement) {
+      menu.parentElement.insertBefore(btn, menu);
+      return;
+    }
+    if (getComputedStyle(post).position === 'static') post.style.position = 'relative';
+    btn.classList.add('rf-flag-abs');
+    post.appendChild(btn);
+  }
+
+  function fmtDate(t) { return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
+
+  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+
+  async function decorate(post) {
+    if (!settings.enabled) return;
+    if (post.dataset.rfVer === String(version) && post.querySelector(':scope .rf-flag-btn')) return;
+    const author = authorOf(post);
+    if (!author) return; // not rendered yet: try again on the next change
+    post.dataset.rfVer = String(version);
+    post.dataset.rfAuthor = author.key;
+
+    let btn = post.querySelector(':scope .rf-flag-btn');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rf-flag-btn';
+      btn.setAttribute('data-red-flags-ui', '');
+      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggle(post); });
+      placeButton(post, btn);
+    }
+    const reason = await reasonFor(post, author);
+    const own = flags[author.key];
+    setText(btn, own ? '🚩 Unflag' : '🚩 Flag');
+    btn.title = own ? `Remove ${author.name} from your red-flag list` : `Red-flag ${author.name}: future posts from this ${author.type === 'company' ? 'page' : 'account'} and the links in this post get marked`;
+
+    let banner = post.querySelector(':scope > .rf-banner');
+    if (reason) {
+      const f = flags[reason.key];
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.className = 'rf-banner';
+        banner.setAttribute('data-red-flags-ui', '');
+        post.insertBefore(banner, post.firstChild);
+      }
+      const sig = `${reason.key}|${reason.why}|${f.flaggedAt}`;
+      if (banner.dataset.sig === sig) { post.classList.toggle('rf-dim', !!settings.dim); return; }
+      banner.dataset.sig = sig;
+      banner.textContent = '';
+      const b = document.createElement('b');
+      b.textContent = '🚩 Red flag';
+      const s = document.createElement('span');
+      s.textContent = `${reason.why}: ${f.name} · ${fmtDate(f.flaggedAt)}${f.note ? ' · ' + f.note : ''}`;
+      banner.append(b, s);
+      if (reason.key === author.key) {
+        const un = document.createElement('button');
+        un.textContent = 'Remove flag';
+        un.onclick = (e) => { e.preventDefault(); e.stopPropagation(); unflag(reason.key); };
+        banner.append(un);
+      }
+      post.classList.toggle('rf-dim', !!settings.dim);
+    } else {
+      if (banner) banner.remove();
+      post.classList.remove('rf-dim');
+    }
+  }
+
+  async function toggle(post) {
+    const author = authorOf(post);
+    if (!author) return;
+    if (flags[author.key]) return unflag(author.key);
+    const links = [];
+    for (const raw of outsideLinks(post)) {
+      links.push(raw);
+      if (/lnkd\.in\//.test(raw)) { const t = await resolveShort(raw); if (t && t !== raw) links.push(t); }
+    }
+    const textEl = post.querySelector('[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text') || post;
+    const snippet = (textEl.innerText || '').replace(/\s+/g, ' ').replace(/^Feed post\s*/, '').slice(0, 140);
+    const postLink = post.querySelector('a[href*="/feed/update/"], a[href*="/posts/"]');
+    const entry = {
+      key: author.key, type: author.type === 'in' ? 'person' : 'company', id: author.id, name: author.name, url: author.url,
+      flaggedAt: Date.now(), links: Array.from(new Set(links)), snippet, postUrl: postLink ? postLink.href : '',
+    };
+    const cur = (await chrome.storage.local.get('flags')).flags || {};
+    cur[author.key] = entry;
+    await chrome.storage.local.set({ flags: cur });
+  }
+
+  async function unflag(key) {
+    const cur = (await chrome.storage.local.get('flags')).flags || {};
+    delete cur[key];
+    await chrome.storage.local.set({ flags: cur });
+  }
+
+  // ---------------------------------------------------------- scanning
+  let timer = null;
+  function scanSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(scan, 300);
+  }
+  function scan() {
+    if (!settings.enabled) {
+      document.querySelectorAll('.rf-flag-btn, .rf-banner').forEach((e) => e.remove());
+      document.querySelectorAll('.rf-dim').forEach((e) => e.classList.remove('rf-dim'));
+      return;
+    }
+    injectCss();
+    const posts = Array.from(document.querySelectorAll(POST_SEL)).filter((p) => !p.parentElement.closest(POST_SEL));
+    for (const p of posts) decorate(p).catch(() => {});
+  }
+
+  chrome.storage.onChanged.addListener(async (ch) => {
+    if (!ch.flags && !ch.settings) return;
+    await load();
+    scan();
+  });
+
+  load().then(() => {
+    scan();
+    new MutationObserver((muts) => {
+      // Ignore changes we made ourselves (buttons, banners).
+      const theirs = muts.some((m) => !(m.target.closest && m.target.closest('[data-red-flags-ui]')) &&
+        Array.from(m.addedNodes).some((n) => !(n.nodeType === 1 && n.hasAttribute('data-red-flags-ui'))));
+      if (theirs) scanSoon();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
+  root.__redFlags = { authorOf, outsideLinks, scan, normUrl };
+})(globalThis);
