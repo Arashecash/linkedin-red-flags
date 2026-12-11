@@ -26,7 +26,7 @@
   ].join(',');
   const SOCIAL_RE = /\b(likes? this|liked|loves? this|commented|reposted|celebrates?|supports?|finds? this|follows|is interested|replied|insightful|funny|curious)\b|\b(beğendi|yorum yaptı|paylaştı)\b/i;
   // Hosts shared by everybody: match these by full URL only, never by host.
-  const GENERIC_HOSTS = /(^|\.)(forms\.gle|docs\.google\.com|drive\.google\.com|bit\.ly|tinyurl\.com|t\.co|lnkd\.in|wa\.me|whatsapp\.com|t\.me|telegram\.me|calendly\.com|linktr\.ee|forms\.office\.com|typeform\.com|jotform\.com|google\.com|youtube\.com|youtu\.be|github\.com|medium\.com|notion\.site|instagram\.com|facebook\.com|x\.com|twitter\.com)$/i;
+  const GENERIC_HOSTS = /(^|\.)(forms\.gle|docs\.google\.com|drive\.google\.com|bit\.ly|tinyurl\.com|t\.co|lnkd\.in|wa\.me|whatsapp\.com|t\.me|telegram\.me|calendly\.com|linktr\.ee|forms\.office\.com|typeform\.com|jotform\.com|google\.com|youtube\.com|youtu\.be|github\.com|medium\.com|instagram\.com|facebook\.com|x\.com|twitter\.com)$/i;
 
   let flags = {};          // key -> entry (see toggle())
   let version = 0;         // bumped on every reload of flags/settings
@@ -42,6 +42,34 @@
       x.hash = '';
       return (x.hostname.replace(/^www\./, '') + x.pathname.replace(/\/+$/, '') + (x.search || '')).toLowerCase();
     } catch (e) { return ''; }
+  }
+  // Sites where every subdomain belongs to someone else: match the full host, never the parent.
+  const SHARED_PARENTS = /(^|\.)(notion\.site|github\.io|gitlab\.io|vercel\.app|netlify\.app|pages\.dev|web\.app|firebaseapp\.com|herokuapp\.com|onrender\.com|glitch\.me|wixsite\.com|blogspot\.com|wordpress\.com|substack\.com|myshopify\.com|webflow\.io|framer\.app|framer\.website|carrd\.co|azurewebsites\.net|cloudfront\.net|myworkdayjobs\.com|bamboohr\.com|breezy\.hr|recruitee\.com|teamtailor\.com|zohorecruit\.com|freshteam\.com|icims\.com|jobs\.personio\.de|jobs\.personio\.com)$/i;
+  // Job boards that put the company in the first path segment (jobs.lever.co/acme/…).
+  const ATS_PATH = /^(jobs\.lever\.co|boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.ashbyhq\.com|apply\.workable\.com|jobs\.smartrecruiters\.com|careers\.smartrecruiters\.com|jobs\.jobvite\.com|wellfound\.com|angel\.co|ats\.rippling\.com)$/i;
+  // Country endings made of two parts (co.uk, com.tr…): the site name is the label before them.
+  const TWO_PART_TLD = /\.(co|com|net|org|ac|gov|edu)\.(uk|au|in|nz|za|br|tr|mx|jp|cn|sg|my|pk|ng|id|eg|sa|ir|ph|vn|kr|ar|co|hk|tw|il|ua|ke|gh|bd|lk|pe|ec|ve|uy|py|bo|th)$/i;
+  function siteOf(host) {
+    const parts = host.split('.');
+    if (parts.length <= 2) return host;
+    return parts.slice(TWO_PART_TLD.test(host) ? -3 : -2).join('.');
+  }
+  /**
+   * What identifies the owner of a link: the whole site (career.x.com and
+   * apply.x.com are both x.com), the full host on shared platforms, the
+   * company path on job boards, or nothing for sites everybody uses.
+   */
+  function ownerOf(u) {
+    const h = hostOf(u);
+    if (!h || GENERIC_HOSTS.test(h)) return '';
+    if (ATS_PATH.test(h)) {
+      let seg = '';
+      try { seg = (new URL(u).pathname.split('/').filter(Boolean)[0] || '').toLowerCase(); } catch (e) { /* ignore */ }
+      if (h === 'wellfound.com' || h === 'angel.co') { try { seg = new URL(u).pathname.split('/').filter(Boolean).slice(0, 2).join('/').toLowerCase(); } catch (e) { /* ignore */ } }
+      return seg ? `${h}/${seg}` : '';
+    }
+    if (SHARED_PARENTS.test(h)) return h;
+    return siteOf(h);
   }
   const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (e) { return ''; } };
 
@@ -125,7 +153,8 @@
     if (!h || OWN_HOST.test(h) && !/\/jobs\/view\//.test(u)) return;
     const n = normUrl(u);
     if (n) linkIndex.set('u:' + n, key);
-    if (!GENERIC_HOSTS.test(h) && !OWN_HOST.test(h)) linkIndex.set('h:' + h, key);
+    const owner = !OWN_HOST.test(h) && ownerOf(u);
+    if (owner) linkIndex.set('o:' + owner, key);
   }
   function rebuildIndex() {
     linkIndex = new Map();
@@ -176,8 +205,9 @@
     for (const raw of outsideLinks(post)) {
       const target = /lnkd\.in\//.test(raw) ? await resolveShort(raw) : raw;
       for (const u of [raw, target].filter(Boolean).filter((x) => !(OWN_HOST.test(hostOf(x)) && !/\/jobs\/view\//.test(x)))) {
-        const k = linkIndex.get('u:' + normUrl(u)) || linkIndex.get('h:' + hostOf(u));
-        if (k && flags[k]) return { key: k, why: `Shares a link from a post you reported (${hostOf(u)})` };
+        const owner = ownerOf(u);
+        const k = linkIndex.get('u:' + normUrl(u)) || (owner && linkIndex.get('o:' + owner));
+        if (k && flags[k]) return { key: k, why: `Shares a link from a post you reported (${owner || hostOf(u)})` };
       }
     }
     return null;
@@ -415,5 +445,5 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }).catch(teardown);
 
-  root.__redFlags = { authorOf, outsideLinks, scan, normUrl };
+  root.__redFlags = { authorOf, outsideLinks, scan, normUrl, ownerOf };
 })(globalThis);

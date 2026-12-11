@@ -69,13 +69,17 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   const flags = await getFlags();
   const f = flags['in:hr-deepa-123'];
   check('flags the author, not the person who commented', f && !flags['in:somayeh-abdolvand'] && f.name === 'HR Deepa mashru' && f.type === 'person', flags);
-  check('saves the links in the post', f && f.links.some((u) => u.includes('tonix-careers.example.com/apply/123')) && f.links.some((u) => u.includes('lnkd.in/diwKrvzF')), f && f.links);
+  check('saves the links in the post', f && f.links.some((u) => u.includes('apply.tonixcareers.com/apply/123')) && f.links.some((u) => u.includes('lnkd.in/diwKrvzF')), f && f.links);
 
   st = await state();
   check("same author's other post gets the banner and is dimmed", st[1].banner && st[1].dim, st[1]);
   check('company page sharing the same job site gets the banner', st[2].banner, st[2]);
   const more = await page.evaluate(() => ['p6', 'p7'].map((id) => !!document.querySelector(`#${id} .rf-banner`)));
   check('also matches links LinkedIn wraps in /redir/redirect and URLs written as plain text', more[0] && more[1], more);
+  const dom = await page.evaluate(() => ['p8', 'p9', 'p10'].map((id) => !!document.querySelector(`#${id} .rf-banner`)));
+  check('another subdomain of a reported site matches (career.x.com after apply.x.com)', dom[0], dom);
+  check('other companies on the same job board or Notion stay clean', !dom[1], dom);
+  check('same company on a job board matches (jobs.lever.co/tonix)', dom[2], dom);
   check('unrelated post (Google Forms link) stays clean', !st[3].banner && st[3].btn === 'off', st[3]);
   check('flagged post shows the filled icon', st[0].btn === 'on', st[0]);
   check('icon stays beside the ··· menu under a banner', st[1].aligned && st[2].aligned, [st[1], st[2]]);
@@ -136,7 +140,7 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
 // ---------------------- repair flags saved by 1.0.1 with the wrong host
 {
   await sw.evaluate(async () => chrome.storage.local.set({ flags: { 'in:old': { key: 'in:old', type: 'person', id: 'old', name: 'Old Entry', url: 'https://www.linkedin.com/in/old/', flaggedAt: 1,
-    links: ['https://lnkd.in/depwQmfW', 'https://static.licdn.com/aero-v1/sc/h/al2o9zrvru7aqj8e1x2rzsrca', 'https://tonix-careers.example.com/apply/123'] } } }));
+    links: ['https://lnkd.in/depwQmfW', 'https://static.licdn.com/aero-v1/sc/h/al2o9zrvru7aqj8e1x2rzsrca', 'https://apply.tonixcareers.com/apply/123'] } } }));
   const page = await browser.newPage();
   await page.setRequestInterception(true);
   page.on('request', (req) => {

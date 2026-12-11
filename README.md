@@ -14,7 +14,8 @@ Flag a post once. From then on, every post by the same person or company page, a
   - the job links shared in the post. Short `lnkd.in` links are opened once to find the real site.
 - Later posts by that author, and job posts linking to the same job site, get the red banner with the reason and are dimmed (hover to read them anyway). This includes posts that load while you scroll.
 - Clicking the solid flag again, or **Remove flag** on the banner, undoes it.
-- Sites everybody uses (Google Forms, bit.ly, Calendly, WhatsApp…) only match the exact same link, so one bad form doesn't flag everyone who uses Google Forms.
+- Links match by site, so flagging `apply.example.com` also marks posts linking to `career.example.com` or `example.com`.
+- Sites everybody uses (Google Forms, bit.ly, Calendly, WhatsApp…) only match the exact same link, so one bad form doesn't flag everyone who uses Google Forms. On platforms that give everyone a subdomain (Notion, GitHub Pages, Workday…) only the same subdomain matches, and on job boards like Lever or Greenhouse only the same company page.
 
 Click the toolbar icon to open the **reported list**: search it, **Remove** a single entry, **Clear all**, turn the buttons or the dimming off, and **Export** / **Import** the list as a JSON file (handy for a second computer or sharing a list with friends).
 
