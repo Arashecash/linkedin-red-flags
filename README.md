@@ -2,9 +2,21 @@
 
 > Not affiliated with, endorsed by or connected to LinkedIn. Use at your own risk.
 
-A small Chrome extension for job seekers who are tired of fake job posts on LinkedIn ("$20/hour remote Flutter developer, apply via this link…").
+A small Chrome extension for job seekers who are tired of fake job posts and scammers on LinkedIn ("$20/hour remote Flutter developer, apply via this link…").
 
 Flag a post once. From then on, every post by the same person or company page, and every job post that links to the same job site, shows a red **🚩 Red flag** banner and is greyed out, so you can scroll past without checking profiles one by one.
+
+## Other uses
+
+A flag works on any post, not only job posts. It's just as handy for:
+
+- "Recruiters" who ask for a training fee, an equipment deposit or your ID before any interview
+- Fake recruiter profiles that copy a real company's name and logo
+- Crypto, trading and "earn $500 a day from home" accounts
+- Paid "referral" or "I'll get you hired at Google" sellers
+- Engagement bait that keeps coming back with "Comment YES for the job list"
+
+Flag them once, and every post they share after that, including reposts of the same link from new accounts, comes with a warning.
 
 ## How it works
 
