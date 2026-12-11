@@ -32,6 +32,9 @@ const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker
 const sw = await swTarget.worker();
 const extId = new URL(swTarget.url()).host;
 const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('flags')).flags || {});
+// Answer lnkd.in lookups locally so tests don't depend on the network.
+const SHORT = { 'https://lnkd.in/diwKrvzF': 'https://apply.tonixcareers.com/apply/777', 'https://lnkd.in/zzTest01': 'https://career.tonixcareers.com/jobs' };
+await sw.evaluate((map) => { self.resolveLink = async (u) => map[u] || null; }, SHORT);
 
 // ------------------------------------------------------------ feed page
 {
@@ -80,6 +83,19 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   check('another subdomain of a reported site matches (career.x.com after apply.x.com)', dom[0], dom);
   check('other companies on the same job board or Notion stay clean', !dom[1], dom);
   check('same company on a job board matches (jobs.lever.co/tonix)', dom[2], dom);
+  const p14 = await page.evaluate(() => !!document.querySelector('#p14 .rf-banner'));
+  check('a different lnkd.in link to the same site matches', p14, p14);
+  await page.click('#p11 .rf-flag-btn');
+  await wait(1200);
+  const hidden = (await getFlags())['in:hidden-link'];
+  check('flagging opens "…more" and saves the link hidden there', hidden && hidden.links.some((u) => u.includes('apply.scamsite.com')), hidden && hidden.links);
+  const p12 = await page.evaluate(() => !!document.querySelector('#p12 .rf-banner'));
+  check('…and other posts on the page are marked right away, no refresh', p12, p12);
+  const before13 = await page.evaluate(() => !!document.querySelector('#p13 .rf-banner'));
+  await page.click('#p13 .see-more');
+  await wait(900);
+  const after13 = await page.evaluate(() => !!document.querySelector('#p13 .rf-banner'));
+  check('a post is checked again when you open its "…more"', !before13 && after13, { before13, after13 });
   check('unrelated post (Google Forms link) stays clean', !st[3].banner && st[3].btn === 'off', st[3]);
   check('flagged post shows the filled icon', st[0].btn === 'on', st[0]);
   check('icon stays beside the ··· menu under a banner', st[1].aligned && st[2].aligned, [st[1], st[2]]);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LinkedIn Red Flags",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Flag fake job posts on LinkedIn once. Later posts from the same person, company page or job site get a red banner.",
   "icons": {
     "16": "icons/16.png",

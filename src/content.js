@@ -222,6 +222,8 @@
     .rf-flag-btn:focus-visible{outline:2px solid #0a66c2;outline-offset:2px}
     .rf-flag-btn[aria-pressed="true"]{background:#ae2e24;color:#fff;opacity:1}
     .rf-flag-btn svg{width:14px;height:14px;display:block}
+    .rf-flag-btn.rf-busy{opacity:1;animation:rf-pulse .8s ease-in-out infinite}
+    @keyframes rf-pulse{50%{transform:scale(.85)}}
     .rf-banner{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;background:#ae2e24;color:#fff;padding:8px 12px;
       border-radius:8px 8px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
     .rf-banner b{font-weight:700} .rf-banner span{opacity:.9;flex:1;min-width:140px}
@@ -281,10 +283,12 @@
   async function decorate(post) {
     if (!settings.enabled) return;
     const existing = post.querySelector(':scope > .rf-flag-btn');
-    if (post.dataset.rfVer === String(version) && post.dataset.rfInst === INST && existing) { placeButton(post, existing); return; }
+    // Re-check when the flags change or the post shows new links (e.g. after "…more").
+    const sig = `${version}|${outsideLinks(post).join(' ')}`;
+    if (post.dataset.rfVer === sig && post.dataset.rfInst === INST && existing) { placeButton(post, existing); return; }
     const author = authorOf(post);
     if (!author) return; // not rendered yet: try again on the next change
-    post.dataset.rfVer = String(version);
+    post.dataset.rfVer = sig;
     post.dataset.rfInst = INST;
     post.dataset.rfAuthor = author.key;
 
@@ -338,28 +342,46 @@
     placeButton(post, btn);
   }
 
+  /** Open the post's "…more" so links in the hidden part of the text get saved too. */
+  async function expandMore(post) {
+    const more = Array.from(post.querySelectorAll('button, [role="button"]')).find((b) => {
+      if (b.closest('[data-red-flags-ui]')) return false;
+      const t = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+      const label = b.getAttribute('aria-label') || '';
+      return /^(…|\.\.\.)?\s*(see |show )?more$/i.test(t) || /\b(see|show) more\b/i.test(label) || /see-more|show-more/.test(b.className || '');
+    });
+    if (!more) return;
+    more.click();
+    await new Promise((r) => setTimeout(r, 400));
+  }
+
   async function toggle(post) {
     const author = authorOf(post);
     if (!author) return;
     if (flags[author.key]) return unflag(author.key);
-    const links = [];
-    for (const raw of outsideLinks(post)) {
-      links.push(raw);
-      if (/lnkd\.in\//.test(raw)) {
-        const t = await resolveShort(raw);
-        if (t && t !== raw && !(OWN_HOST.test(hostOf(t)) && !/\/jobs\/view\//.test(t))) links.push(t);
+    const btn = post.querySelector(':scope > .rf-flag-btn');
+    if (btn) btn.classList.add('rf-busy');
+    try {
+      await expandMore(post);
+      const links = [];
+      for (const raw of outsideLinks(post)) {
+        links.push(raw);
+        if (/lnkd\.in\//.test(raw)) {
+          const t = await resolveShort(raw);
+          if (t && t !== raw && !(OWN_HOST.test(hostOf(t)) && !/\/jobs\/view\//.test(t))) links.push(t);
+        }
       }
-    }
-    const textEl = post.querySelector('[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text') || post;
-    const snippet = (textEl.innerText || '').replace(/\s+/g, ' ').replace(/^Feed post\s*/, '').slice(0, 140);
-    const postLink = post.querySelector('a[href*="/feed/update/"], a[href*="/posts/"]');
-    const entry = {
-      key: author.key, type: author.type === 'in' ? 'person' : 'company', id: author.id, name: author.name, url: author.url,
-      flaggedAt: Date.now(), links: Array.from(new Set(links)), snippet, postUrl: postLink ? postLink.href : '',
-    };
-    const cur = (await chrome.storage.local.get('flags')).flags || {};
-    cur[author.key] = entry;
-    await chrome.storage.local.set({ flags: cur });
+      const textEl = post.querySelector('[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text') || post;
+      const snippet = (textEl.innerText || '').replace(/\s+/g, ' ').replace(/^Feed post\s*/, '').slice(0, 140);
+      const postLink = post.querySelector('a[href*="/feed/update/"], a[href*="/posts/"]');
+      const entry = {
+        key: author.key, type: author.type === 'in' ? 'person' : 'company', id: author.id, name: author.name, url: author.url,
+        flaggedAt: Date.now(), links: Array.from(new Set(links)), snippet, postUrl: postLink ? postLink.href : '',
+      };
+      const cur = (await chrome.storage.local.get('flags')).flags || {};
+      cur[author.key] = entry;
+      await chrome.storage.local.set({ flags: cur });
+    } finally { if (btn) btn.classList.remove('rf-busy'); }
   }
 
   async function unflag(key) {
