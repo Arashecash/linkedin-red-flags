@@ -73,14 +73,38 @@
     return fallback;
   }
 
+  const OWN_HOST = /(^|\.)(linkedin\.com|licdn\.com)$/i;
+  /** LinkedIn sometimes wraps outside links: /redir/redirect?url=…, /safety/go?url=… */
+  function unwrap(h) {
+    try {
+      const u = new URL(h);
+      if (OWN_HOST.test(u.hostname) && /^\/(redir\/redirect|safety\/go)/.test(u.pathname)) {
+        const inner = u.searchParams.get('url') || u.searchParams.get('u');
+        if (inner && /^https?:/i.test(inner)) return inner;
+      }
+    } catch (e) { /* not a URL */ }
+    return h;
+  }
+  /** Outside links in a post: real links, wrapped links, and URLs only written as text. */
   function outsideLinks(post) {
     const out = new Set();
-    for (const a of post.querySelectorAll('a[href]')) {
-      const h = a.href;
-      if (!/^https?:/.test(h)) continue;
+    const add = (raw) => {
+      let h = unwrap(String(raw).trim().replace(/[).,;:!?…"'»]+$/, ''));
+      if (!/^https?:/i.test(h)) h = 'https://' + h;
       const host = hostOf(h);
-      if (!host || (/(^|\.)linkedin\.com$/.test(host) && !/\/jobs\/view\//.test(h))) continue;
+      if (!host || !host.includes('.')) return;
+      if (OWN_HOST.test(host) && !/\/jobs\/view\//.test(h)) return;
+      if (/^lnkd\.in$/.test(host) && /^\/p\//.test(new URL(h).pathname)) return; // short link to a LinkedIn post, not a job site
       out.add(h.split('#')[0]);
+    };
+    for (const a of post.querySelectorAll('a[href]')) {
+      if (a.closest('[data-red-flags-ui]')) continue;
+      if (/^https?:/.test(a.href)) add(a.href);
+    }
+    const text = post.innerText || '';
+    for (const m of text.matchAll(/\b(?:https?:\/\/|www\.|lnkd\.in\/)[^\s<>"']+/gi)) {
+      if (/…|\.\.\./.test(m[0]) || text[m.index + m[0].length] === '…') continue; // shortened for display
+      add(m[0]);
     }
     return Array.from(out).slice(0, 20);
   }
@@ -96,16 +120,43 @@
     return resolved.get(url);
   }
 
+  function indexLink(u, key) {
+    const h = hostOf(u);
+    if (!h || OWN_HOST.test(h) && !/\/jobs\/view\//.test(u)) return;
+    const n = normUrl(u);
+    if (n) linkIndex.set('u:' + n, key);
+    if (!GENERIC_HOSTS.test(h) && !OWN_HOST.test(h)) linkIndex.set('h:' + h, key);
+  }
   function rebuildIndex() {
     linkIndex = new Map();
-    for (const [key, f] of Object.entries(flags)) {
-      for (const u of f.links || []) {
-        const n = normUrl(u);
-        if (n) linkIndex.set('u:' + n, key);
-        const h = hostOf(u);
-        if (h && !GENERIC_HOSTS.test(h) && !/(^|\.)linkedin\.com$/.test(h)) linkIndex.set('h:' + h, key);
+    for (const [key, f] of Object.entries(flags)) for (const u of f.links || []) indexLink(u, key);
+  }
+
+  /**
+   * Version 1.0.1 and older could save LinkedIn's own stylesheet host
+   * (static.licdn.com) instead of the real site behind an lnkd.in link.
+   * Drop those and look the short links up again.
+   */
+  let repairing = false;
+  async function repairFlags() {
+    if (repairing) return;
+    const broken = Object.values(flags).filter((f) => (f.links || []).some((u) => OWN_HOST.test(hostOf(u)) && !/\/jobs\/view\//.test(u)));
+    if (!broken.length) return;
+    repairing = true;
+    try {
+      const fixed = {};
+      for (const f of broken) {
+        const keep = f.links.filter((u) => !(OWN_HOST.test(hostOf(u)) && !/\/jobs\/view\//.test(u)));
+        for (const u of keep.filter((x) => /lnkd\.in\//.test(x))) {
+          const t = await resolveShort(u);
+          if (t && !keep.includes(t)) keep.push(t);
+        }
+        fixed[f.key] = keep;
       }
-    }
+      const cur = (await chrome.storage.local.get('flags')).flags || {};
+      for (const [k, links] of Object.entries(fixed)) if (cur[k]) cur[k].links = links;
+      await chrome.storage.local.set({ flags: cur });
+    } finally { repairing = false; }
   }
 
   async function load() {
@@ -114,6 +165,7 @@
     settings = Object.assign({}, DEFAULTS, s.settings || {});
     rebuildIndex();
     version++;
+    if (alive()) repairFlags().catch(() => {});
   }
 
   /** Why this post is flagged, or null. */
@@ -123,7 +175,7 @@
     if (!/hiring|apply|job|position|vacanc|recruit|opening|role|salary|remote|developer|engineer|\$\s?\d/i.test(post.innerText || '')) return null;
     for (const raw of outsideLinks(post)) {
       const target = /lnkd\.in\//.test(raw) ? await resolveShort(raw) : raw;
-      for (const u of [raw, target].filter(Boolean)) {
+      for (const u of [raw, target].filter(Boolean).filter((x) => !(OWN_HOST.test(hostOf(x)) && !/\/jobs\/view\//.test(x)))) {
         const k = linkIndex.get('u:' + normUrl(u)) || linkIndex.get('h:' + hostOf(u));
         if (k && flags[k]) return { key: k, why: `Shares a link from a post you reported (${hostOf(u)})` };
       }
@@ -263,7 +315,10 @@
     const links = [];
     for (const raw of outsideLinks(post)) {
       links.push(raw);
-      if (/lnkd\.in\//.test(raw)) { const t = await resolveShort(raw); if (t && t !== raw) links.push(t); }
+      if (/lnkd\.in\//.test(raw)) {
+        const t = await resolveShort(raw);
+        if (t && t !== raw && !(OWN_HOST.test(hostOf(t)) && !/\/jobs\/view\//.test(t))) links.push(t);
+      }
     }
     const textEl = post.querySelector('[data-testid="expandable-text-box"], .update-components-text, .feed-shared-text') || post;
     const snippet = (textEl.innerText || '').replace(/\s+/g, ' ').replace(/^Feed post\s*/, '').slice(0, 140);

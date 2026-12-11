@@ -74,6 +74,8 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   st = await state();
   check("same author's other post gets the banner and is dimmed", st[1].banner && st[1].dim, st[1]);
   check('company page sharing the same job site gets the banner', st[2].banner, st[2]);
+  const more = await page.evaluate(() => ['p6', 'p7'].map((id) => !!document.querySelector(`#${id} .rf-banner`)));
+  check('also matches links LinkedIn wraps in /redir/redirect and URLs written as plain text', more[0] && more[1], more);
   check('unrelated post (Google Forms link) stays clean', !st[3].banner && st[3].btn === 'off', st[3]);
   check('flagged post shows the filled icon', st[0].btn === 'on', st[0]);
   check('icon stays beside the ··· menu under a banner', st[1].aligned && st[2].aligned, [st[1], st[2]]);
@@ -113,6 +115,41 @@ const getFlags = () => sw.evaluate(async () => (await chrome.storage.local.get('
   await wait(900);
   st = await state();
   check('"Remove flag" clears every banner', st.every((x) => x && !x.banner), st);
+  await page.close();
+}
+
+// ------------------------------------------- lnkd.in interstitial page
+{
+  // Shape of LinkedIn's "This link will take you to a page that's not on LinkedIn" page (Dec 2026).
+  const html = `<!DOCTYPE html><html><head><link rel="canonical" href="https://www.linkedin.com">
+    <link rel="stylesheet" href="https://static.licdn.com/aero-v1/sc/h/al2o9zrvru7aqj8e1x2rzsrca">
+    <link rel="preload" href="https://static.licdn.com/aero-v1/sc/h/4rra8xgha6238pae029fa3yqe"></head><body>
+    <svg xmlns="http://www.w3.org/2000/svg"></svg>
+    <a class="artdeco-button artdeco-button--tertiary" data-tracking-control-name="external_url_click" data-tracking-will-navigate="" href="https://apply.jobnewspost.com/">https://apply.jobnewspost.com/</a>
+    <a data-tracking-control-name="learn_more_click" href="https://www.linkedin.com/help/linkedin/answer/a1341680?trk=in_page_learn_more_click">Learn more</a></body></html>`;
+  const got = await sw.evaluate((h) => targetFromInterstitial(h), html);
+  check('lnkd.in page resolves to the real site, not LinkedIn\'s stylesheet host', got === 'https://apply.jobnewspost.com/', got);
+  const got2 = await sw.evaluate((h) => targetFromInterstitial(h), html.replace(/data-tracking-control-name="external_url_click" /, ''));
+  check('…also without the tracking attribute', got2 === 'https://apply.jobnewspost.com/', got2);
+}
+
+// ---------------------- repair flags saved by 1.0.1 with the wrong host
+{
+  await sw.evaluate(async () => chrome.storage.local.set({ flags: { 'in:old': { key: 'in:old', type: 'person', id: 'old', name: 'Old Entry', url: 'https://www.linkedin.com/in/old/', flaggedAt: 1,
+    links: ['https://lnkd.in/depwQmfW', 'https://static.licdn.com/aero-v1/sc/h/al2o9zrvru7aqj8e1x2rzsrca', 'https://tonix-careers.example.com/apply/123'] } } }));
+  const page = await browser.newPage();
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    if (req.url() === FEED_URL) return req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: FEED });
+    if (/linkedin\.com|lnkd\.in/.test(req.url())) return req.respond({ status: 404, body: '' });
+    return req.continue();
+  });
+  await page.goto(FEED_URL, { waitUntil: 'load' });
+  await wait(1500);
+  const links = (await getFlags())['in:old'].links;
+  check('old entries lose the wrong static.licdn.com link, keep the rest', !links.some((u) => u.includes('licdn')) && links.length === 2, links);
+  const p3 = await page.evaluate(() => !!document.querySelector('#p3 .rf-banner'));
+  check('…and still match posts sharing their job site', p3, p3);
   await page.close();
 }
 
